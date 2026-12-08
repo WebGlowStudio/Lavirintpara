@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Lavirint para</title>
+<meta name="claude:search" content="Mobilna arkadna igra u lavirintu: igrač skuplja novčiće i dijamante, izbegava lopove i izlazi kroz vrata. Ima pet nivoa, strelice na ekranu i upravljanje prevlačenjem prsta. Neonski ljubičasti lavirint na tamnoj noćnoj pozadini, u stilu Pac-Mana.">
+<style>
+html,body{margin:0;height:100%;background:#0d0221;color:#f0eaff;font-family:system-ui,-apple-system,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#wrap{display:flex;flex-direction:column;align-items:center;height:100%}
+#hud{display:flex;justify-content:space-between;width:100%;max-width:520px;padding:10px 14px;box-sizing:border-box;font-weight:800;color:#4df3ff;text-shadow:0 0 8px #4df3ff;font-size:16px}
+#hud .gold{color:#ffd54a;text-shadow:0 0 8px #ffb300}
+#hud .pink{color:#ff6fb5;text-shadow:0 0 8px #ff3d9a}
+canvas{display:block;border-radius:10px}
+#pad{display:grid;grid-template-columns:72px 72px 72px;grid-template-rows:62px 62px;gap:8px;margin:12px 0 16px}
+.b{background:#1a0838;border:2px solid #4df3ff;border-radius:16px;color:#4df3ff;font-size:26px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 12px #4df3ff55}
+.b:active{background:#4df3ff33}
+#ov{position:fixed;inset:0;background:rgba(13,2,33,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;box-sizing:border-box;z-index:5}
+#ov h1{color:#4df3ff;text-shadow:0 0 16px #4df3ff;margin:0 0 12px;font-size:30px}
+#ov p{max-width:340px;line-height:1.5;margin:6px 0;font-size:16px}
+#ov .af{color:#ffd54a;text-shadow:0 0 10px #ffb300;font-size:19px;font-style:italic;margin:16px 0}
+#ov button{margin-top:18px;background:#4df3ff;color:#000;border:0;border-radius:30px;padding:14px 36px;font-size:18px;font-weight:800;box-shadow:0 0 22px #4df3ff}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <span>Nivo <span id="lv">1</span>/5</span>
+    <span class="gold"><span id="sc">0</span> €</span>
+    <span class="pink" id="lf">❤❤❤</span>
+  </div>
+  <canvas id="c"></canvas>
+  <div id="pad">
+    <div></div><div class="b" data-d="0,-1">▲</div><div></div>
+    <div class="b" data-d="-1,0">◀</div><div class="b" data-d="0,1">▼</div><div class="b" data-d="1,0">▶</div>
+  </div>
+</div>
+<div id="ov"></div>
+
+<script>
+const LEVELS=[
+  {w:9, h:11,seed:7, ghosts:0,gems:2,hearts:0,gs:0},
+  {w:11,h:13,seed:21,ghosts:1,gems:3,hearts:1,gs:2.0},
+  {w:11,h:15,seed:33,ghosts:1,gems:3,hearts:1,gs:2.4},
+  {w:13,h:15,seed:48,ghosts:2,gems:4,hearts:1,gs:2.4},
+  {w:13,h:17,seed:59,ghosts:3,gems:5,hearts:2,gs:2.6}
+];
+const AFF=[
+  "Novac mi dolazi lako i sa svih strana.",
+  "Klijenti me pronalaze i rado mi plaćaju.",
+  "WebGlow Studio raste svakog dana.",
+  "Svaki sajt koji napravim donosi mi nove prilike.",
+  "Zaslužujem obilje, ljubav i mir."
+];
+const D=[[1,0],[-1,0],[0,1],[0,-1]];
+const PSPEED=4;
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const ov=document.getElementById('ov');
+let lvl=0,grid,W,H,cs=24,items,left,player,ghosts,gStarts,lives=3,score=0,scoreAtStart=0,inv=0,running=false,want=null,exit,floats=[],wallC,time=0;
+
+function rng(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const open=(x,y)=>x>=0&&y>=0&&x<W&&y<H&&grid[y][x]===0;
+
+function gen(cfg){
+  const r=rng(cfg.seed);W=cfg.w;H=cfg.h;grid=[];
+  for(let y=0;y<H;y++)grid.push(new Array(W).fill(1));
+  const st=[[1,1]];grid[1][1]=0;
+  while(st.length){
+    const [x,y]=st[st.length-1];
+    const nb=[[2,0],[-2,0],[0,2],[0,-2]].filter(([dx,dy])=>{const nx=x+dx,ny=y+dy;return nx>0&&ny>0&&nx<W-1&&ny<H-1&&grid[ny][nx]===1});
+    if(!nb.length){st.pop();continue}
+    const [dx,dy]=nb[Math.floor(r()*nb.length)];
+    grid[y+dy/2][x+dx/2]=0;grid[y+dy][x+dx]=0;st.push([x+dx,y+dy]);
+  }
+  for(let y=1;y<H-1;y+=2)for(let x=1;x<W-1;x+=2){
+    const n=D.filter(d=>grid[y+d[1]][x+d[0]]===0).length;
+    if(n===1&&r()<0.8){
+      const c=D.filter(d=>grid[y+d[1]][x+d[0]]===1&&x+2*d[0]>0&&x+2*d[0]<W-1&&y+2*d[1]>0&&y+2*d[1]<H-1);
+      if(c.length){const d=c[Math.floor(r()*c.length)];grid[y+d[1]][x+d[0]]=0}
+    }
+  }
+  return r;
+}
+
+function resize(){
+  const vw=Math.min(window.innerWidth-16,520), vh=window.innerHeight-60-170;
+  cs=Math.max(12,Math.floor(Math.min(vw/W,vh/H)));
+  const dpr=window.devicePixelRatio||1;
+  cv.width=W*cs*dpr;cv.height=H*cs*dpr;cv.style.width=W*cs+'px';cv.style.height=H*cs+'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  wallC=document.createElement('canvas');wallC.width=cv.width;wallC.height=cv.height;
+  const w=wallC.getContext('2d');w.setTransform(dpr,0,0,dpr,0,0);
+  w.shadowColor='#b36bff';w.shadowBlur=10;w.strokeStyle='#c98cff';w.lineWidth=2;w.fillStyle='#2a0f52';
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)if(grid[y][x]){
+    const p=cs*0.12;w.beginPath();
+    if(w.roundRect)w.roundRect(x*cs+p,y*cs+p,cs-2*p,cs-2*p,cs*0.2);else w.rect(x*cs+p,y*cs+p,cs-2*p,cs-2*p);
+    w.fill();w.stroke();
+  }
+}
+
+function startLevel(){
+  const cfg=LEVELS[lvl];const r=gen(cfg);
+  items={};const cells=[];
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)
+    if(!grid[y][x]&&!(x===1&&y===1)&&!(x===W-2&&y===H-2))cells.push([x,y]);
+  for(let i=cells.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[cells[i],cells[j]]=[cells[j],cells[i]]}
+  cells.forEach(([x,y])=>items[x+','+y]='c');
+  let k=0;
+  for(let i=0;i<cfg.gems;i++)items[cells[k++].join(',')]='g';
+  for(let i=0;i<cfg.hearts;i++){while(cells[k][0]+cells[k][1]<6)k++;items[cells[k++].join(',')]='h'}
+  left=Object.values(items).filter(v=>v!=='h').length;
+  exit={x:W-2,y:H-2,open:false};
+  const cx=Math.floor(W/4)*2+1,cy=Math.floor(H/4)*2+1;
+  gStarts=[[W-2,1],[1,H-2],[cx,cy]].slice(0,cfg.ghosts);
+  scoreAtStart=score;floats=[];
+  resetPos();resize();hud();
+}
+function resetPos(){
+  player={x:1,y:1,t:0,d:[0,0],moving:false};want=null;
+  ghosts=gStarts.map(([x,y],i)=>({x,y,t:0,d:[0,0],moving:false,hue:i}));
+  inv=1.5;
+}
+
+function step(e,dt,speed,choose,arrive){
+  let rem=speed*dt;
+  while(rem>0){
+    if(!e.moving){const d=choose(e);if(!d)return;e.d=d;e.moving=true;e.t=0}
+    const need=1-e.t;
+    if(rem>=need){rem-=need;e.x+=e.d[0];e.y+=e.d[1];e.moving=false;e.t=0;if(arrive)arrive(e)}
+    else{e.t+=rem;rem=0}
+  }
+}
+const pos=e=>[e.x+e.d[0]*e.t*(e.moving?1:0),e.y+e.d[1]*e.t*(e.moving?1:0)];
+
+function choosePlayer(e){
+  if(want&&open(e.x+want[0],e.y+want[1]))return want;
+  if((e.d[0]||e.d[1])&&open(e.x+e.d[0],e.y+e.d[1]))return e.d;
+  return null;
+}
+function chooseGhost(e){
+  let opts=D.filter(d=>open(e.x+d[0],e.y+d[1])&&!(d[0]===-e.d[0]&&d[1]===-e.d[1]));
+  if(!opts.length)opts=D.filter(d=>open(e.x+d[0],e.y+d[1]));
+  if(Math.random()<0.55){
+    opts.sort((a,b)=>Math.hypot(e.x+a[0]-player.x,e.y+a[1]-player.y)-Math.hypot(e.x+b[0]-player.x,e.y+b[1]-player.y));
+    return opts[0];
+  }
+  return opts[Math.floor(Math.random()*opts.length)];
+}
+function arrivePlayer(e){
+  const key=e.x+','+e.y,it=items[key];
+  if(it){
+    delete items[key];
+    if(it==='c'){score+=10;addFloat(e.x,e.y,'+10€','#ffd54a');left--}
+    if(it==='g'){score+=50;addFloat(e.x,e.y,'+50€','#ffffff');left--}
+    if(it==='h'){lives=Math.min(5,lives+1);addFloat(e.x,e.y,'+❤','#ff6fb5')}
+    if(left===0&&!exit.open){exit.open=true;addFloat(exit.x,exit.y,'Vrata su otvorena!','#ff6fe0')}
+    hud();
+  }
+  if(exit.open&&e.x===exit.x&&e.y===exit.y)levelDone();
+}
+function addFloat(x,y,text,col){floats.push({x,y,text,col,life:1.2})}
+
+function hud(){
+  document.getElementById('lv').textContent=lvl+1;
+  document.getElementById('sc').textContent=score;
+  document.getElementById('lf').textContent='❤'.repeat(lives);
+}
+
+function update(dt){
+  time+=dt;inv=Math.max(0,inv-dt);
+  step(player,dt,PSPEED,choosePlayer,arrivePlayer);
+  if(!running)return;
+  const sp=LEVELS[lvl].gs;
+  ghosts.forEach(g=>step(g,dt,sp,chooseGhost));
+  if(inv<=0){
+    const [px,py]=pos(player);
+    for(const g of ghosts){const [gx,gy]=pos(g);
+      if(Math.hypot(px-gx,py-gy)<0.6){
+        lives--;hud();
+        if(lives<=0){gameOver();return}
+        addFloat(player.x,player.y,'Au! 😅','#ff5c5c');resetPos();break;
+      }}
+  }
+  floats.forEach(f=>{f.life-=dt;f.y-=dt*0.8});floats=floats.filter(f=>f.life>0);
+}
+
+function draw(){
+  ctx.clearRect(0,0,W*cs,H*cs);
+  ctx.drawImage(wallC,0,0,W*cs,H*cs);
+  // exit
+  const ex=exit.x*cs,ey=exit.y*cs;
+  ctx.save();
+  if(exit.open){ctx.shadowColor='#ff6fe0';ctx.shadowBlur=14+8*Math.sin(time*5);ctx.fillStyle='#ff6fe0'}
+  else{ctx.fillStyle='#3a1a4a'}
+  ctx.fillRect(ex+cs*0.2,ey+cs*0.1,cs*0.6,cs*0.8);
+  ctx.shadowBlur=0;ctx.fillStyle=exit.open?'#000':'#ff6fe099';ctx.font=`${cs*0.45}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(exit.open?'🚪':'🔒',ex+cs/2,ey+cs/2);
+  ctx.restore();
+  // items
+  for(const k in items){
+    const [x,y]=k.split(',').map(Number),cx=x*cs+cs/2,cy=y*cs+cs/2,t=items[k];
+    ctx.save();
+    if(t==='c'){ctx.shadowColor='#ffb300';ctx.shadowBlur=8;ctx.fillStyle='#ffd54a';ctx.beginPath();ctx.arc(cx,cy,cs*0.16,0,7);ctx.fill()}
+    if(t==='g'){const s=cs*0.26*(1+0.08*Math.sin(time*4));ctx.shadowColor='#b8f6ff';ctx.shadowBlur=14;ctx.fillStyle='#ffffff';ctx.beginPath();ctx.moveTo(cx,cy-s);ctx.lineTo(cx+s*0.8,cy);ctx.lineTo(cx,cy+s);ctx.lineTo(cx-s*0.8,cy);ctx.closePath();ctx.fill()}
+    if(t==='h'){ctx.shadowColor='#ff3d9a';ctx.shadowBlur=12;ctx.font=`${cs*0.55}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('💖',cx,cy)}
+    ctx.restore();
+  }
+  // ghosts (lopovi)
+  ghosts.forEach(g=>{
+    const [gx,gy]=pos(g),cx=gx*cs+cs/2,cy=gy*cs+cs/2,r=cs*0.36;
+    const col=['#ff4d6d','#ff8a3d','#7dff6a'][g.hue];
+    ctx.save();ctx.shadowColor=col;ctx.shadowBlur=12;ctx.fillStyle=col;
+    ctx.beginPath();ctx.arc(cx,cy-r*0.1,r,Math.PI,0);
+    ctx.lineTo(cx+r,cy+r*0.8);
+    for(let i=0;i<4;i++){const xx=cx+r-(i+0.5)*(r/2);ctx.lineTo(xx,cy+r*(i%2?0.8:0.5));}
+    ctx.lineTo(cx-r,cy+r*0.8);ctx.closePath();ctx.fill();
+    ctx.shadowBlur=0;ctx.fillStyle='#000';ctx.fillRect(cx-r*0.8,cy-r*0.45,r*1.6,r*0.35);
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(cx-r*0.35,cy-r*0.28,r*0.12,0,7);ctx.arc(cx+r*0.35,cy-r*0.28,r*0.12,0,7);ctx.fill();
+    ctx.restore();
+  });
+  // player
+  const [px,py]=pos(player),pcx=px*cs+cs/2,pcy=py*cs+cs/2,pr=cs*0.36;
+  if(!(inv>0&&Math.floor(time*10)%2)){
+    ctx.save();ctx.shadowColor='#4df3ff';ctx.shadowBlur=16;ctx.fillStyle='#4df3ff';
+    ctx.beginPath();ctx.arc(pcx,pcy,pr,0,7);ctx.fill();
+    ctx.shadowBlur=0;ctx.fillStyle='#000';
+    ctx.beginPath();ctx.arc(pcx-pr*0.32,pcy-pr*0.2,pr*0.13,0,7);ctx.arc(pcx+pr*0.32,pcy-pr*0.2,pr*0.13,0,7);ctx.fill();
+    ctx.strokeStyle='#000';ctx.lineWidth=Math.max(1.5,cs*0.06);ctx.beginPath();ctx.arc(pcx,pcy+pr*0.05,pr*0.45,0.2*Math.PI,0.8*Math.PI);ctx.stroke();
+    ctx.restore();
+  }
+  // floats
+  floats.forEach(f=>{
+    ctx.save();ctx.globalAlpha=Math.min(1,f.life);ctx.fillStyle=f.col;ctx.shadowColor=f.col;ctx.shadowBlur=8;
+    ctx.font=`bold ${Math.max(12,cs*0.5)}px sans-serif`;ctx.textAlign='center';
+    ctx.fillText(f.text,Math.min(Math.max(f.x*cs+cs/2,60),W*cs-60),f.y*cs+cs/2);ctx.restore();
+  });
+}
+
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(0.05,(now-last)/1000);last=now;
+  if(running)update(dt);else time+=dt;
+  if(grid)draw();
+  requestAnimationFrame(loop);
+}
+
+function show(html,btn,cb){
+  ov.innerHTML=html+`<button id="ob">${btn}</button>`;ov.classList.remove('hidden');
+  document.getElementById('ob').onclick=()=>{ov.classList.add('hidden');cb()};
+}
+function best(){try{return +localStorage.getItem('lavirintBest')||0}catch(e){return 0}}
+function saveBest(){try{if(score>best())localStorage.setItem('lavirintBest',score)}catch(e){}}
+
+function levelDone(){
+  running=false;saveBest();
+  if(lvl===LEVELS.length-1){
+    show(`<h1>Pobeda! 👑</h1><p>Prošla si svih 5 nivoa!</p><p>Ukupno skupljeno: <b style="color:#ffd54a">${score} €</b></p><p class="af">„Ja sam magnet za novac, klijente i ljubav.“ ✨</p>`,
+      'Igraj ponovo',()=>{lvl=0;score=0;lives=3;startLevel();running=true});
+    return;
+  }
+  show(`<h1>Nivo ${lvl+1} završen! 🎉</h1><p>Do sada: <b style="color:#ffd54a">${score} €</b></p><p class="af">„${AFF[lvl]}“</p>`,
+    'Sledeći nivo ▶',()=>{lvl++;startLevel();running=true});
+}
+function gameOver(){
+  running=false;saveBest();
+  show(`<h1>Lopovi su te uhvatili 😅</h1><p>Nema veze, pare te čekaju!</p><p>Nivo ${lvl+1} kreće ispočetka sa 3 srca.</p>`,
+    'Probaj ponovo',()=>{score=scoreAtStart;lives=3;startLevel();running=true});
+}
+
+// controls
+document.querySelectorAll('.b').forEach(b=>b.addEventListener('pointerdown',e=>{e.preventDefault();want=b.dataset.d.split(',').map(Number)}));
+const KEYS={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]};
+addEventListener('keydown',e=>{if(KEYS[e.key]){want=KEYS[e.key];e.preventDefault()}});
+let ts=null;
+addEventListener('touchstart',e=>{const t=e.touches[0];ts=[t.clientX,t.clientY]},{passive:true});
+addEventListener('touchend',e=>{
+  if(!ts)return;const t=e.changedTouches[0],dx=t.clientX-ts[0],dy=t.clientY-ts[1];ts=null;
+  if(Math.max(Math.abs(dx),Math.abs(dy))<25)return;
+  want=Math.abs(dx)>Math.abs(dy)?[Math.sign(dx),0]:[0,Math.sign(dy)];
+});
+addEventListener('resize',()=>{if(grid)resize()});
+
+startLevel();
+requestAnimationFrame(loop);
+const b=best();
+show(`<h1>Lavirint para 💰</h1>
+<p>Skupi sve pare 🪙 i dijamante 💎 u lavirintu.</p>
+<p>Kad pokupiš sve, otvaraju se zelena vrata 🚪, pa kroz njih izađi.</p>
+<p>Čuvaj se lopova 👻 koji jure za tobom! 💖 ti donosi dodatno srce.</p>
+<p>Upravljaš strelicama ili prevlačenjem prsta. Ima 5 nivoa.</p>
+${b?`<p style="color:#ffd54a">Tvoj rekord: ${b} €</p>`:''}`,
+'Kreni ▶',()=>{running=true});
+</script>
+</body>
+</html>
